@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-13
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,7 +20,7 @@ jobs:
         run: xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -56,6 +57,6 @@ jobs:
           tag_name: v1.0.0-${{ github.run_number }}
           name: ScaleParserDemo 1.0.0 (unsigned IPA, build ${{ github.run_number }})
           body: |
-            Unsigned IPA built by GitHub Actions (macos-15, Xcode ${{ github.ref_name }}).
+            Unsigned IPA built by GitHub Actions (macos-13, Xcode ${{ github.ref_name }}).
             Sign with Sideloadly / AltStore using a free Apple ID (7-day validity) or a paid developer account.
           files: ScaleParserDemo-1.0.0-unsigned.ipa
