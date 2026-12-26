@@ -4,19 +4,19 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
-    inputs:
-      runner:
-        description: "macOS runner label"
-        required: false
-        default: "macos-15-intel"
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        runner: ["macos-15-intel", "macos-26-intel", "macos-26", "macos-15"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,7 +27,7 @@ jobs:
       - name: Install XcodeGen (prebuilt)
         run: |
           set -e
-          curl -sSL --retry 3 -o /tmp/xcodegen.zip \
+          curl -sSL --retry 5 --retry-all-errors -o /tmp/xcodegen.zip \
             https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
           echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/xcodegen.zip" | shasum -a 256 -c -
           rm -rf /tmp/xg "$HOME/xg" && mkdir -p /tmp/xg
@@ -75,9 +75,9 @@ jobs:
       - name: Publish GitHub Release with IPA
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-${{ github.run_number }}
-          name: ScaleParserDemo 1.0.0 (unsigned IPA, build ${{ github.run_number }})
+          tag_name: v1.0.7-${{ github.run_number }}-${{ matrix.runner }}
+          name: ScaleParserDemo 1.0.7 (${{ matrix.runner }}, run ${{ github.run_number }})
           body: |
-            Unsigned IPA built by GitHub Actions (macos-15-intel).
+            Unsigned IPA built by GitHub Actions (${{ matrix.runner }}).
             Sign with Sideloadly using your Apple ID.
           files: ScaleParserDemo-1.0.0-unsigned.ipa
