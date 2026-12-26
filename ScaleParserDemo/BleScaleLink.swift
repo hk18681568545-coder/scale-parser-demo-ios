@@ -29,6 +29,15 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var connectTimeout: DispatchWorkItem?
     private var rxPackets = 0
     private var rxBytes = 0
+    private var writeQueue: [PendingWrite] = []
+    private var writeInFlight = false
+    private var writeTimeout: DispatchWorkItem?
+
+    private struct PendingWrite {
+        let data: Data
+        let tag: String
+        let useResponse: Bool
+    }
 
     init(model: DemoModel, parser: ScaleParser) {
         self.model = model
@@ -73,7 +82,7 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
                 self.log(self.t("尚未就绪，无法发送 ACK", "Not ready yet; cannot send ACK"))
                 return
             }
-            self.write(p, ch, ScaleProtocol.ackFrame(normal: true), tag: "ACK")
+            self.enqueueWrite(p, ch, ScaleProtocol.ackFrame(normal: true), tag: "ACK")
         }
     }
 
@@ -92,7 +101,7 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             let hex = ScaleProtocol.bytesToHex(frame)
             self.log(self.t("切换单位 \(label)（3.2.1 单位码 0x\(codeHex)）：\(hex)",
                             "Switch unit to \(label) (3.2.1 unit code 0x\(codeHex)): \(hex)"))
-            self.write(p, ch, frame, tag: "UNIT_SYNC")
+            self.enqueueWrite(p, ch, frame, tag: "UNIT_SYNC")
         }
     }
 
@@ -167,6 +176,10 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func closePeripheral() {
         connectTimeout?.cancel()
         connectTimeout = nil
+        writeTimeout?.cancel()
+        writeTimeout = nil
+        writeQueue.removeAll()
+        writeInFlight = false
         if let p = peripheral {
             p.delegate = nil
             if central.state == .poweredOn {
@@ -283,39 +296,77 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         if let e = error {
             log(t("特征发现失败：\(e.localizedDescription)", "Characteristic discovery failed: \(e.localizedDescription)"))
         }
-        let chars = service.characteristics ?? []
-        let hasNotify = chars.contains { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
-        for ch in chars {
-            // Skip the standard Service Changed characteristic.
-            if ch.uuid == CBUUID(string: "2A05") { continue }
-            if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
-                peripheral.setNotifyValue(true, for: ch)
-                totalSubs += 1
-            }
-            if ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) {
-                if writeChar == nil || hasNotify {
-                    writeChar = ch
-                }
-            }
-        }
         charsDone += 1
         if charsDone >= serviceCount {
-            finalizeSubscriptions(peripheral)
+            finalizeSetup(peripheral)
         }
     }
 
-    private func finalizeSubscriptions(_ peripheral: CBPeripheral) {
+    /// Runs once after ALL services' characteristics are known, so write-channel selection and
+    /// subscription counts are deterministic (service discovery callbacks arrive out of order).
+    private func finalizeSetup(_ peripheral: CBPeripheral) {
+        guard !readyEmitted else { return }
+        let services = peripheral.services ?? []
+        let serviceChanged = CBUUID(string: "2A05")
+
+        struct Candidate {
+            let ch: CBCharacteristic
+            let svcNotify: Bool
+            let hasWrite: Bool
+            let order: Int
+        }
+
+        var candidates: [Candidate] = []
+        var subChars: [CBCharacteristic] = []
+        var order = 0
+        for s in services {
+            let chars = s.characteristics ?? []
+            let svcNotify = chars.contains {
+                $0.properties.contains(.notify) || $0.properties.contains(.indicate)
+            }
+            for ch in chars {
+                if ch.uuid == serviceChanged { continue }
+                if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
+                    subChars.append(ch)
+                }
+                if ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) {
+                    candidates.append(Candidate(ch: ch, svcNotify: svcNotify,
+                                                hasWrite: ch.properties.contains(.write), order: order))
+                    order += 1
+                }
+            }
+        }
+
+        // Same ranking as the proven PC tool and Android app:
+        //   1) characteristic in a service that has notify  -> higher priority
+        //   2) supports write-with-response (.write)         -> higher priority than writeWithoutResponse
+        //   3) first in GATT discovery order (stable sort)
+        let sorted = candidates.sorted { a, b in
+            if a.svcNotify != b.svcNotify { return a.svcNotify }
+            if a.hasWrite != b.hasWrite { return a.hasWrite }
+            return a.order < b.order
+        }
+        writeChar = sorted.first?.ch
+
+        totalSubs = subChars.count
+        subscribedOk = 0
+        readyEmitted = false
+
         let writeName = writeChar?.uuid.uuidString ?? t("未找到", "not found")
-        log(t("自动选定下发通道：\(writeName)", "Write channel: \(writeName)"))
-        log(t("准备订阅 \(totalSubs) 个 CCCD", "Subscribing to \(totalSubs) CCCD(s)"))
+        let useResp = writeChar.map { $0.properties.contains(.write) } ?? false
+        log(t("自动选定下发通道：\(writeName) response=\(useResp ? "true" : "false")",
+              "Write channel: \(writeName) response=\(useResp ? "true" : "false")"))
+        log(t("可写候选 \(candidates.count) 个，通知订阅 \(totalSubs) 个 CCCD",
+              "\(candidates.count) writable candidate(s), subscribing to \(totalSubs) CCCD(s)"))
+
         if totalSubs == 0 {
             emit(LText("需处理", "Action needed"),
                  LText("未发现可订阅的通知特征", "No subscribable notify characteristic found"),
                  .error)
             return
         }
-        if subscribedOk >= totalSubs {
-            emitReady()
+        for ch in subChars {
+            peripheral.setNotifyValue(true, for: ch)
         }
     }
 
@@ -367,15 +418,68 @@ final class BleScaleLink: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         if let e = error {
             log(t("特征写入失败 \(characteristic.uuid.uuidString)：\(e.localizedDescription)",
                   "Characteristic write failed \(characteristic.uuid.uuidString): \(e.localizedDescription)"))
+        } else {
+            log("TX \(characteristic.uuid.uuidString.suffix(4)) write-with-response OK")
+        }
+        writeTimeout?.cancel()
+        writeTimeout = nil
+        writeInFlight = false
+        drainWriteQueue()
+    }
+
+    // MARK: - Write (serialised queue, with-response preferred)
+
+    private func enqueueWrite(_ p: CBPeripheral, _ ch: CBCharacteristic, _ data: Data, tag: String) {
+        let useResponse = ch.properties.contains(.write)
+        writeQueue.append(PendingWrite(data: data, tag: tag, useResponse: useResponse))
+        drainWriteQueue()
+    }
+
+    private func drainWriteQueue() {
+        bleQueue.async {
+            if self.writeInFlight { return }
+            guard let p = self.peripheral, p.state == .connected, let ch = self.writeChar else {
+                self.writeQueue.removeAll()
+                self.writeInFlight = false
+                return
+            }
+            guard !self.writeQueue.isEmpty else { return }
+            let item = self.writeQueue.removeFirst()
+            let type: CBCharacteristicWriteType = item.useResponse ? .withResponse : .withoutResponse
+            if type == .withoutResponse && !p.canSendWriteWithoutResponse {
+                self.log(self.t("发送缓冲满，等待蓝牙栈可发送…", "Write buffer full, waiting for peripheral ready…"))
+                self.bleQueue.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    guard let self = self else { return }
+                    self.writeQueue.insert(item, at: 0)
+                    self.drainWriteQueue()
+                }
+                return
+            }
+            self.writeInFlight = true
+            p.writeValue(item.data, for: ch, type: type)
+            self.log("TX \(item.tag) \(ScaleProtocol.bytesToHex(item.data)) -> \(type == .withResponse ? "withResponse" : "noResponse")")
+
+            if item.useResponse {
+                // Safety valve: never let a missing write callback block the queue forever.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.writeInFlight else { return }
+                    self.log(self.t("写入回执超时，继续下一笔", "Write response timeout, continuing"))
+                    self.writeInFlight = false
+                    self.drainWriteQueue()
+                }
+                self.writeTimeout = work
+                self.bleQueue.asyncAfter(deadline: .now() + 2.0, execute: work)
+            } else {
+                self.bleQueue.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.writeInFlight = false
+                    self?.drainWriteQueue()
+                }
+            }
         }
     }
 
-    // MARK: - Write
-
-    private func write(_ p: CBPeripheral, _ ch: CBCharacteristic, _ data: Data, tag: String) {
-        let type: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
-        p.writeValue(data, for: ch, type: type)
-        log("TX \(tag) \(ScaleProtocol.bytesToHex(data))")
+    func peripheralIsReady(toSendWriteCommands peripheral: CBPeripheral) {
+        drainWriteQueue()
     }
 
     // MARK: - Emit helpers (always hop to the main thread)
