@@ -8,15 +8,15 @@ on:
       runner:
         description: "macOS runner label"
         required: false
-        default: "macos-13"
+        default: "macos-15-intel"
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: ${{ github.event.inputs.runner || 'macos-13' }}
-    timeout-minutes: 30
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,8 +24,18 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Install XcodeGen (prebuilt)
+        run: |
+          set -e
+          curl -sSL --retry 3 -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  /tmp/xcodegen.zip" | shasum -a 256 -c -
+          rm -rf /tmp/xg "$HOME/xg" && mkdir -p /tmp/xg
+          unzip -q /tmp/xcodegen.zip -d /tmp/xg
+          PREFIX="$HOME/xg" bash /tmp/xg/xcodegen/install.sh
+          echo "$HOME/xg/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/xg/bin:$PATH"
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -40,21 +50,27 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Package unsigned IPA
+      - name: Verify and package IPA
         run: |
+          set -e
           APP="build/Build/Products/Release-iphoneos/ScaleParserDemo.app"
-          ls -la "$APP"
+          plutil -lint "$APP/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "com.ifscale.parser.demo"
+          test -x "$APP/ScaleParserDemo"
+          lipo "$APP/ScaleParserDemo" -verify_arch arm64
           rm -rf out && mkdir -p out/Payload
           cp -R "$APP" out/Payload/
           cd out
           zip -qry ../ScaleParserDemo-1.0.0-unsigned.ipa Payload
           cd ..
-          ls -lh ScaleParserDemo-1.0.0-unsigned.ipa
+          unzip -tq ScaleParserDemo-1.0.0-unsigned.ipa
+          shasum -a 256 ScaleParserDemo-1.0.0-unsigned.ipa
 
       - name: Publish GitHub Release with IPA
         uses: softprops/action-gh-release@v2
@@ -62,6 +78,6 @@ jobs:
           tag_name: v1.0.0-${{ github.run_number }}
           name: ScaleParserDemo 1.0.0 (unsigned IPA, build ${{ github.run_number }})
           body: |
-            Unsigned IPA built by GitHub Actions (macos-13, Xcode ${{ github.ref_name }}).
-            Sign with Sideloadly / AltStore using a free Apple ID (7-day validity) or a paid developer account.
+            Unsigned IPA built by GitHub Actions (macos-15-intel).
+            Sign with Sideloadly using your Apple ID.
           files: ScaleParserDemo-1.0.0-unsigned.ipa
