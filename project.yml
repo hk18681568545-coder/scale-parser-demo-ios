@@ -1,0 +1,34 @@
+name: ScaleParserDemo
+options:
+  bundleIdPrefix: com.ifscale
+  deploymentTarget:
+    iOS: "14.0"
+  createIntermediateGroups: true
+packages:
+  ScaleParserSDK:
+    path: ScaleParserSDK
+targets:
+  ScaleParserDemo:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: ScaleParserDemo
+        excludes:
+          - "Info.plist"
+    dependencies:
+      - package: ScaleParserSDK
+        product: ScaleParserSDK
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ifscale.parser.demo
+        PRODUCT_NAME: ScaleParserDemo
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+        INFOPLIST_FILE: ScaleParserDemo/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""

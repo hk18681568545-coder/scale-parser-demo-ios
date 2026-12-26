@@ -1,0 +1,61 @@
+name: build-ipa
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app (iphoneos)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ScaleParserDemo.xcodeproj \
+            -scheme ScaleParserDemo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/ScaleParserDemo.app"
+          ls -la "$APP"
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out
+          zip -qry ../ScaleParserDemo-1.0.0-unsigned.ipa Payload
+          cd ..
+          ls -lh ScaleParserDemo-1.0.0-unsigned.ipa
+
+      - name: Publish GitHub Release with IPA
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-${{ github.run_number }}
+          name: ScaleParserDemo 1.0.0 (unsigned IPA, build ${{ github.run_number }})
+          body: |
+            Unsigned IPA built by GitHub Actions (macos-15, Xcode ${{ github.ref_name }}).
+            Sign with Sideloadly / AltStore using a free Apple ID (7-day validity) or a paid developer account.
+          files: ScaleParserDemo-1.0.0-unsigned.ipa
