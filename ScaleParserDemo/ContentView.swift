@@ -38,6 +38,7 @@ struct ContentView: View {
                 VStack(spacing: 14) {
                     header
                     deviceCard
+                    currentUnitCard
                     weightCard
                     rawCard
                     actionRow
@@ -138,51 +139,94 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Weight card (kg / lb side by side)
+    // MARK: - Current scale unit card (reported unit from frame)
 
-    private var weightCard: some View {
+    private var currentUnitCard: some View {
         Card {
-            VStack(spacing: 14) {
+            VStack(spacing: 6) {
+                HStack {
+                    Text(model.t("当前单位重量（秤上报）", "Current scale unit (reported)"))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color(hex: 0x374151))
+                    Spacer()
+                    Text(model.currentUnitCodeText)
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(Color(hex: 0x2563EB))
+                }
+
                 Text(model.text(model.weightState))
                     .font(.system(size: 13))
                     .foregroundColor(Color(hex: model.weightColor))
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(model.currentUnitValueText)
+                        .font(.system(size: 64, weight: .bold))
+                        .foregroundColor(Color(hex: 0x2563EB))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    Text(model.currentUnitLabelText)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundColor(Color(hex: 0x2563EB))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                Text(model.text(model.currentUnitMeta))
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(hex: 0x6B7280))
+                    .frame(maxWidth: .infinity)
+                    .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    // MARK: - Weight reference card (compact kg / lb side by side)
+
+    private var weightCard: some View {
+        Card {
+            VStack(spacing: 6) {
+                Text(model.t("KG / LB 参考对照", "KG / LB reference"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(hex: 0x9CA3AF))
+                    .frame(maxWidth: .infinity)
 
                 HStack(alignment: .center, spacing: 0) {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2) {
                         Text("KILOGRAMS")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundColor(Color(hex: 0x9CA3AF))
                         Text(model.kgText)
-                            .font(.system(size: 42, weight: .bold))
+                            .font(.system(size: 28, weight: .bold))
                             .foregroundColor(Color(hex: 0x111827))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         Text("kg")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundColor(Color(hex: 0x2563EB))
                     }
                     .frame(maxWidth: .infinity)
 
                     Rectangle()
                         .fill(Color(hex: 0xE5E7EB))
-                        .frame(width: 1, height: 96)
+                        .frame(width: 1, height: 58)
 
-                    VStack(spacing: 4) {
+                    VStack(spacing: 2) {
                         Text("POUNDS")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundColor(Color(hex: 0x9CA3AF))
                         Text(model.lbText)
-                            .font(.system(size: 42, weight: .bold))
+                            .font(.system(size: 28, weight: .bold))
                             .foregroundColor(Color(hex: 0x111827))
                             .lineLimit(1)
                             .minimumScaleFactor(0.5)
                         Text("lb")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundColor(Color(hex: 0x16A34A))
                     }
                     .frame(maxWidth: .infinity)
                 }
+                .padding(.top, 4)
             }
         }
     }
